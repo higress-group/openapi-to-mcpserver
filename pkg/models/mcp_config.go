@@ -71,14 +71,15 @@ type Arg struct {
 
 // RequestTemplate represents the MCP request template
 type RequestTemplate struct {
-	URL            string                   `yaml:"url,omitempty"`
-	Method         string                   `yaml:"method,omitempty"`
-	Headers        []Header                 `yaml:"headers,omitempty"`
-	Body           string                   `yaml:"body,omitempty"`
-	ArgsToJsonBody bool                     `yaml:"argsToJsonBody,omitempty"`
-	ArgsToUrlParam bool                     `yaml:"argsToUrlParam,omitempty"`
-	ArgsToFormBody bool                     `yaml:"argsToFormBody,omitempty"`
-	Security       *ToolSecurityRequirement `yaml:"security,omitempty"`
+	URL                string                   `yaml:"url,omitempty"`
+	Method             string                   `yaml:"method,omitempty"`
+	Headers            []Header                 `yaml:"headers,omitempty"`
+	Body               string                   `yaml:"body,omitempty"`
+	ArgsToJsonBody     bool                     `yaml:"argsToJsonBody,omitempty"`
+	ArgsToUrlParam     bool                     `yaml:"argsToUrlParam,omitempty"`
+	ArgsToFormBody     bool                     `yaml:"argsToFormBody,omitempty"`
+	QueryParamEncoding string                   `yaml:"queryParamEncoding,omitempty"`
+	Security           *ToolSecurityRequirement `yaml:"security,omitempty"`
 }
 
 // ToolSecurityRequirement specifies a security scheme requirement for a tool.
