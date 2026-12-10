@@ -7,6 +7,23 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// TestRequestTemplateQueryParamEncoding 验证 owning 配置模型仅透传查询编码字段。
+// 输入覆盖显式 uri 与缺省空值；反序列化必须保留配置值，序列化空值必须省略字段，从而维持旧 YAML 输出不变。
+func TestRequestTemplateQueryParamEncoding(t *testing.T) {
+	var decoded RequestTemplate
+	err := yaml.Unmarshal([]byte("url: https://example.com\nqueryParamEncoding: uri\n"), &decoded)
+	assert.NoError(t, err)
+	assert.Equal(t, "uri", decoded.QueryParamEncoding)
+
+	encoded, err := yaml.Marshal(RequestTemplate{URL: "https://example.com", QueryParamEncoding: "uri"})
+	assert.NoError(t, err)
+	assert.Contains(t, string(encoded), "queryParamEncoding: uri")
+
+	encoded, err = yaml.Marshal(RequestTemplate{URL: "https://example.com"})
+	assert.NoError(t, err)
+	assert.NotContains(t, string(encoded), "queryParamEncoding")
+}
+
 func TestServerConfigPassthroughAuthHeader(t *testing.T) {
 	testCases := []struct {
 		name          string
