@@ -60,6 +60,7 @@ type Tool struct {
 type Arg struct {
 	Name        string         `yaml:"name"`
 	Description string         `yaml:"description"`
+	Source      string         `yaml:"source,omitempty"`
 	Type        string         `yaml:"type,omitempty"`
 	Required    bool           `yaml:"required,omitempty"`
 	Default     any            `yaml:"default,omitempty"`

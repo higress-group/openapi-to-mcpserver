@@ -24,6 +24,64 @@ func TestRequestTemplateQueryParamEncoding(t *testing.T) {
 	assert.NotContains(t, string(encoded), "queryParamEncoding")
 }
 
+// TestArgSourceYAMLRoundTrip 验证来源字段的 YAML 往返及空值省略行为。
+func TestArgSourceYAMLRoundTrip(t *testing.T) {
+	testCases := []struct {
+		name           string
+		yamlInput      string
+		expectedSource string
+		expectSource   bool
+	}{
+		{
+			name: "source omitted",
+			yamlInput: `name: tenant
+description: tenant ID
+type: string
+`,
+		},
+		{
+			name: "source empty",
+			yamlInput: `name: tenant
+description: tenant ID
+type: string
+source: ""
+`,
+		},
+		{
+			name: "source header",
+			yamlInput: `name: tenant
+description: tenant ID
+type: string
+source: header
+`,
+			expectedSource: "header",
+			expectSource:   true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var decoded Arg
+			err := yaml.Unmarshal([]byte(tc.yamlInput), &decoded)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expectedSource, decoded.Source)
+
+			encoded, err := yaml.Marshal(decoded)
+			assert.NoError(t, err)
+			if tc.expectSource {
+				assert.Contains(t, string(encoded), "source: header")
+			} else {
+				assert.NotContains(t, string(encoded), "source:")
+			}
+
+			var roundTripped Arg
+			err = yaml.Unmarshal(encoded, &roundTripped)
+			assert.NoError(t, err)
+			assert.Equal(t, decoded, roundTripped)
+		})
+	}
+}
+
 func TestServerConfigPassthroughAuthHeader(t *testing.T) {
 	testCases := []struct {
 		name          string
