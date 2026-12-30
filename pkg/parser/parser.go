@@ -14,6 +14,7 @@ import (
 type Parser struct {
 	doc              *openapi3.T
 	ValidateDocument bool
+	isOpenAPI31      bool
 }
 
 // NewParser creates a new OpenAPI parser
@@ -40,17 +41,36 @@ func (p *Parser) ParseFile(filePath string) error {
 
 // Parse parses an OpenAPI document from bytes
 func (p *Parser) Parse(data []byte) error {
-	loader := openapi3.NewLoader()
-
-	// Try to parse as JSON first
-	var doc *openapi3.T
-	var err error
-
-	// Parse the document (loader can handle both JSON and YAML)
-	doc, err = loader.LoadFromData(data)
-
+	raw, err := decodeRawDocument(data)
 	if err != nil {
 		return fmt.Errorf("failed to parse OpenAPI document: %w", err)
+	}
+
+	version, err := detectDocumentVersion(raw)
+	if err != nil {
+		return fmt.Errorf("failed to parse OpenAPI document: %w", err)
+	}
+
+	loaderData := data
+	if version.IsOpenAPI31 {
+		if err := normalizeOpenAPI31Document(raw); err != nil {
+			return fmt.Errorf("failed to parse OpenAPI document: %w", err)
+		}
+		loaderData, err = json.Marshal(raw)
+		if err != nil {
+			return fmt.Errorf("failed to parse OpenAPI document: %w", err)
+		}
+	}
+
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromData(loaderData)
+	if err != nil {
+		return fmt.Errorf("failed to parse OpenAPI document: %w", err)
+	}
+	if version.IsOpenAPI31 {
+		if err := restoreOpenAPI31ExactConsts(doc); err != nil {
+			return fmt.Errorf("failed to parse OpenAPI document: %w", err)
+		}
 	}
 
 	// Validate the document if validation is enabled
@@ -62,7 +82,13 @@ func (p *Parser) Parse(data []byte) error {
 	}
 
 	p.doc = doc
+	p.isOpenAPI31 = version.IsOpenAPI31
 	return nil
+}
+
+// IsOpenAPI31 reports whether the last parsed document declared OpenAPI 3.1.x.
+func (p *Parser) IsOpenAPI31() bool {
+	return p.isOpenAPI31
 }
 
 // GetDocument returns the parsed OpenAPI document
