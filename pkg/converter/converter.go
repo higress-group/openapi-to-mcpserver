@@ -36,6 +36,10 @@ func NewConverter(parser *parser.Parser, options models.ConvertOptions) *Convert
 	}
 }
 
+func (c *Converter) isOpenAPI31() bool {
+	return c.parser != nil && c.parser.IsOpenAPI31()
+}
+
 // Convert converts an OpenAPI document to an MCP configuration
 func (c *Converter) Convert() (*models.MCPConfig, error) {
 	if c.parser.GetDocument() == nil {
@@ -350,6 +354,9 @@ func (c *Converter) convertParameters(parameters openapi3.Parameters) ([]models.
 				if schema.Items.Value.Description != "" {
 					arg.Items["description"] = schema.Items.Value.Description
 				}
+				if c.isOpenAPI31() && len(schema.Items.Value.Enum) > 0 {
+					arg.Items["enum"] = schema.Items.Value.Enum
+				}
 
 				// Recursively handle array items if they are objects
 				if schema.Items.Value.Type == "object" && len(schema.Items.Value.Properties) > 0 {
@@ -417,6 +424,9 @@ func (c *Converter) convertRequestBody(requestBodyRef *openapi3.RequestBodyRef) 
 				if schema.Items.Value.Description != "" {
 					arg.Items["description"] = schema.Items.Value.Description
 				}
+				if c.isOpenAPI31() && len(schema.Items.Value.Enum) > 0 {
+					arg.Items["enum"] = schema.Items.Value.Enum
+				}
 
 				// Recursively handle array items if they are objects
 				if schema.Items.Value.Type == "object" && len(schema.Items.Value.Properties) > 0 {
@@ -455,6 +465,9 @@ func (c *Converter) convertRequestBody(requestBodyRef *openapi3.RequestBodyRef) 
 						arg.Items = map[string]any{
 							"type":        propRef.Value.Items.Value.Type,
 							"description": propRef.Value.Items.Value.Description,
+						}
+						if c.isOpenAPI31() && len(propRef.Value.Items.Value.Enum) > 0 {
+							arg.Items["enum"] = propRef.Value.Items.Value.Enum
 						}
 						if propRef.Value.Items.Value.MinItems > 0 {
 							arg.Items["minItems"] = propRef.Value.Items.Value.MinItems
@@ -504,6 +517,9 @@ func (c *Converter) allOfHandle(schemaRef *openapi3.SchemaRef) map[string]interf
 				}
 				if propRef.Value.Description != "" {
 					properties[propName].(map[string]interface{})["description"] = propRef.Value.Description
+				}
+				if c.isOpenAPI31() && len(propRef.Value.Enum) > 0 {
+					properties[propName].(map[string]interface{})["enum"] = propRef.Value.Enum
 				}
 				if propRef.Value.Type == "" && len(propRef.Value.AllOf) == 1 {
 					properties[propName].(map[string]interface{})["type"] = "object"
@@ -796,6 +812,9 @@ func (c *Converter) createOutputSchema(operation *openapi3.Operation) (map[strin
 		if successResponse.Description != nil && *successResponse.Description != "" {
 			outputSchema["description"] = *successResponse.Description
 		}
+		if c.isOpenAPI31() && len(schema.Enum) > 0 {
+			outputSchema["enum"] = schema.Enum
+		}
 
 		// Process schema based on its type or inferred type from properties/items
 		switch {
@@ -817,6 +836,9 @@ func (c *Converter) createOutputSchema(operation *openapi3.Operation) (map[strin
 			if schema.Items.Value.Description != "" {
 				itemsSchema["description"] = schema.Items.Value.Description
 			}
+			if c.isOpenAPI31() && len(schema.Items.Value.Enum) > 0 {
+				itemsSchema["enum"] = schema.Items.Value.Enum
+			}
 
 			// Recursively handle array items if they are objects
 			if schema.Items.Value.Type == "object" || (schema.Items.Value.Type == "" && len(schema.Items.Value.Properties) > 0) {
@@ -830,6 +852,9 @@ func (c *Converter) createOutputSchema(operation *openapi3.Operation) (map[strin
 			outputSchema["items"] = itemsSchema
 		default:
 			outputSchema["type"] = schema.Type
+			if c.isOpenAPI31() && len(schema.Enum) > 0 {
+				outputSchema["enum"] = schema.Enum
+			}
 		}
 
 		return outputSchema, nil
@@ -874,6 +899,9 @@ func (c *Converter) convertPropertiesWithVisited(properties map[string]*openapi3
 		if propRef.Value.Description != "" {
 			propSchema["description"] = propRef.Value.Description
 		}
+		if c.isOpenAPI31() && len(propRef.Value.Enum) > 0 {
+			propSchema["enum"] = propRef.Value.Enum
+		}
 
 		// Handle nested object properties recursively
 		if propRef.Value.Type == "object" && len(propRef.Value.Properties) > 0 {
@@ -897,6 +925,9 @@ func (c *Converter) convertPropertiesWithVisited(properties map[string]*openapi3
 			itemsSchema["type"] = propRef.Value.Items.Value.Type
 			if propRef.Value.Items.Value.Description != "" {
 				itemsSchema["description"] = propRef.Value.Items.Value.Description
+			}
+			if c.isOpenAPI31() && len(propRef.Value.Items.Value.Enum) > 0 {
+				itemsSchema["enum"] = propRef.Value.Items.Value.Enum
 			}
 
 			// Recursively handle array items if they are objects
@@ -991,6 +1022,9 @@ func (c *Converter) convertNestedPropertiesWithVisited(schema *openapi3.Schema, 
 				itemsSchema["type"] = propRef.Value.Items.Value.Type
 				if propRef.Value.Items.Value.Description != "" {
 					itemsSchema["description"] = propRef.Value.Items.Value.Description
+				}
+				if c.isOpenAPI31() && len(propRef.Value.Items.Value.Enum) > 0 {
+					itemsSchema["enum"] = propRef.Value.Items.Value.Enum
 				}
 				if propRef.Value.Items.Value.MinItems > 0 {
 					itemsSchema["minItems"] = propRef.Value.Items.Value.MinItems
