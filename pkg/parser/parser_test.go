@@ -475,6 +475,86 @@ paths:
 	}
 }
 
+func TestOpenAPI31ExactIntegerConstBeyondUint64Preserved(t *testing.T) {
+	yamlDoc := `openapi: "3.1.0"
+info:
+  title: test
+  version: "1.0"
+paths:
+  /items:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                huge:
+                  const: 18446744073709551617
+                hugeNegative:
+                  const: -18446744073709551617
+      responses:
+        "200":
+          description: ok
+`
+	jsonDoc := `{"openapi":"3.1.0","info":{"title":"test","version":"1.0"},"paths":{"/items":{"post":{"requestBody":{"content":{"application/json":{"schema":{"type":"object","properties":{"huge":{"const":18446744073709551617},"hugeNegative":{"const":-18446744073709551617}}}}}},"responses":{"200":{"description":"ok"}}}}}}`
+
+	for name, doc := range map[string]string{"YAML": yamlDoc, "JSON": jsonDoc} {
+		t.Run(name, func(t *testing.T) {
+			p := NewParser()
+			require.NoError(t, p.Parse([]byte(doc)))
+			schema := p.GetPaths()["/items"].Post.RequestBody.Value.Content["application/json"].Schema.Value
+			huge := schema.Properties["huge"].Value
+			assert.Equal(t, "integer", huge.Type)
+			assert.Equal(t, []any{ExactInteger("18446744073709551617")}, huge.Enum)
+			assert.NotContains(t, huge.Extensions, exactIntegerConstExtension)
+			negative := schema.Properties["hugeNegative"].Value
+			assert.Equal(t, "integer", negative.Type)
+			assert.Equal(t, []any{ExactInteger("-18446744073709551617")}, negative.Enum)
+			assert.NotContains(t, negative.Extensions, exactIntegerConstExtension)
+		})
+	}
+}
+
+func TestOpenAPI31RecursiveRefAliasCycle(t *testing.T) {
+	doc := `openapi: "3.1.0"
+info:
+  title: test
+  version: "1.0"
+components:
+  schemas:
+    Alias:
+      $ref: "#/components/schemas/Node"
+      description: alias node
+    Node:
+      type: object
+      properties:
+        child:
+          $ref: "#/components/schemas/Alias"
+paths:
+  /nodes:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Node"
+      responses:
+        "200":
+          description: ok
+`
+	p := NewParser()
+	require.NoError(t, p.Parse([]byte(doc)))
+	schema := p.GetPaths()["/nodes"].Post.RequestBody.Value.Content["application/json"].Schema.Value
+	assert.Equal(t, "object", schema.Type)
+	child := schema.Properties["child"].Value
+	require.NotNil(t, child)
+	assert.Equal(t, "object", child.Type)
+	assert.Equal(t, "alias node", child.Description)
+	require.NotNil(t, child.Properties["child"].Value)
+	assert.Equal(t, "object", child.Properties["child"].Value.Type)
+}
+
 func TestOpenAPI31RecursiveRefSiblingAnnotations(t *testing.T) {
 	t.Run("self reference", func(t *testing.T) {
 		doc := `openapi: "3.1.0"
