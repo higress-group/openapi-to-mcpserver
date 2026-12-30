@@ -53,6 +53,10 @@ func (p *Parser) Parse(data []byte) error {
 
 	loaderData := data
 	if version.IsOpenAPI31 {
+		raw, err = decodeOpenAPI31RawDocument(data)
+		if err != nil {
+			return fmt.Errorf("failed to parse OpenAPI document: %w", err)
+		}
 		if err := normalizeOpenAPI31Document(raw); err != nil {
 			return fmt.Errorf("failed to parse OpenAPI document: %w", err)
 		}

@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -13,8 +14,28 @@ type documentVersion struct {
 	IsOpenAPI31 bool
 }
 
-// decodeRawDocument decodes JSON/YAML into the generic tree used by the
-// OpenAPI 3.1 pre-normalizer. It only accepts an object document root.
+// ExactInteger 保存超出 Go 原生 64 位整型范围的整数常量值。
+// 它同时实现 JSON/YAML 数字序列化，避免在生成 MCP 配置时被加引号或丢精度。
+type ExactInteger string
+
+// MarshalJSON 按原始十进制整数字面量输出 JSON 数字。
+func (value ExactInteger) MarshalJSON() ([]byte, error) {
+	if _, ok := new(big.Int).SetString(string(value), 10); !ok {
+		return nil, fmt.Errorf("invalid exact integer %q", value)
+	}
+	return []byte(value), nil
+}
+
+// MarshalYAML 输出未加引号的 YAML 整数节点。
+func (value ExactInteger) MarshalYAML() (any, error) {
+	if _, ok := new(big.Int).SetString(string(value), 10); !ok {
+		return nil, fmt.Errorf("invalid exact integer %q", value)
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: string(value)}, nil
+}
+
+// decodeRawDocument decodes JSON/YAML into the generic tree used for version
+// admission, keeping legacy decoding behavior for non-3.1 documents.
 func decodeRawDocument(data []byte) (map[string]any, error) {
 	var decoded any
 	if err := yaml.Unmarshal(data, &decoded); err != nil {
@@ -25,6 +46,128 @@ func decodeRawDocument(data []byte) (map[string]any, error) {
 		return nil, fmt.Errorf("document root must be an object")
 	}
 	return root, nil
+}
+
+// decodeOpenAPI31RawDocument decodes an OpenAPI 3.1 document while preserving
+// oversized integer literals before yaml converts them to float64.
+func decodeOpenAPI31RawDocument(data []byte) (map[string]any, error) {
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return nil, fmt.Errorf("failed to decode document: %w", err)
+	}
+	if len(document.Content) == 0 {
+		return nil, fmt.Errorf("document root must be an object")
+	}
+	decoded, err := decodeRawNode(document.Content[0])
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode document: %w", err)
+	}
+	root, ok := decoded.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("document root must be an object")
+	}
+	return root, nil
+}
+
+// decodeRawNode 递归解码 YAML/JSON 节点，并在 yaml 默认转成 float64 前保留超大整数。
+func decodeRawNode(node *yaml.Node) (any, error) {
+	if node == nil {
+		return nil, nil
+	}
+	switch node.Kind {
+	case yaml.DocumentNode:
+		if len(node.Content) == 0 {
+			return nil, nil
+		}
+		return decodeRawNode(node.Content[0])
+	case yaml.AliasNode:
+		if node.Alias != nil {
+			return decodeRawNode(node.Alias)
+		}
+	case yaml.MappingNode:
+		return decodeRawMapping(node)
+	case yaml.SequenceNode:
+		result := make([]any, 0, len(node.Content))
+		for _, child := range node.Content {
+			value, err := decodeRawNode(child)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, value)
+		}
+		return result, nil
+	case yaml.ScalarNode:
+		if node.ShortTag() == "!!int" || node.ShortTag() == "!!float" {
+			if value, ok := decodeExactIntegerNode(node); ok {
+				return value, nil
+			}
+		}
+	}
+	var decoded any
+	if err := node.Decode(&decoded); err != nil {
+		return nil, err
+	}
+	return decoded, nil
+}
+
+// decodeRawMapping 递归解码映射，并保留 YAML merge key 的显式字段优先语义。
+func decodeRawMapping(node *yaml.Node) (map[string]any, error) {
+	result := make(map[string]any, len(node.Content)/2)
+	merges := make([]map[string]any, 0)
+	for index := 0; index+1 < len(node.Content); index += 2 {
+		keyNode := node.Content[index]
+		valueNode := node.Content[index+1]
+		if keyNode.ShortTag() == "!!merge" {
+			mergedValue, err := decodeRawNode(valueNode)
+			if err != nil {
+				return nil, err
+			}
+			switch typed := mergedValue.(type) {
+			case map[string]any:
+				merges = append(merges, typed)
+			case []any:
+				for _, item := range typed {
+					itemMap, ok := item.(map[string]any)
+					if !ok {
+						return nil, fmt.Errorf("mapping merge value must be a mapping")
+					}
+					merges = append(merges, itemMap)
+				}
+			default:
+				return nil, fmt.Errorf("mapping merge value must be a mapping")
+			}
+			continue
+		}
+		if keyNode.Kind != yaml.ScalarNode {
+			return nil, fmt.Errorf("mapping key must be a scalar")
+		}
+		value, err := decodeRawNode(valueNode)
+		if err != nil {
+			return nil, err
+		}
+		result[keyNode.Value] = value
+	}
+	for _, merged := range merges {
+		for key, value := range merged {
+			if _, exists := result[key]; !exists {
+				result[key] = value
+			}
+		}
+	}
+	return result, nil
+}
+
+// decodeExactIntegerNode 解析超出 int64/uint64 范围的 YAML/JSON 整数字面量。
+func decodeExactIntegerNode(node *yaml.Node) (ExactInteger, bool) {
+	cleaned := strings.ReplaceAll(node.Value, "_", "")
+	value, ok := new(big.Int).SetString(cleaned, 0)
+	if !ok {
+		return "", false
+	}
+	if value.IsInt64() || (value.Sign() >= 0 && value.IsUint64()) {
+		return "", false
+	}
+	return ExactInteger(value.String()), true
 }
 
 // detectDocumentVersion validates the document-level version fields before
@@ -388,8 +531,14 @@ func (n *openapi31Normalizer) normalizeRefSchema(schema map[string]any, ref stri
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
-			if _, err := n.normalizeSchema(target, path, withStack(stack, ref), preserveCyclicRefs); err != nil {
+			normalized, err := n.normalizeSchema(target, path, withStack(stack, ref), preserveCyclicRefs)
+			if err != nil {
 				return nil, err
+			}
+			if targetMap, ok := target.(map[string]any); ok {
+				if normalizedMap, ok := normalized.(map[string]any); ok {
+					replaceSchemaMap(targetMap, normalizedMap)
+				}
 			}
 		}
 		return schema, nil
@@ -448,8 +597,12 @@ func (n *openapi31Normalizer) resolveRefTargetForSibling(ref string, path string
 		}
 		onStack := stack[currentRef]
 		if !onStack {
-			if _, err := n.normalizeSchema(target, path, withStack(stack, currentRef), preserveCyclicRefs); err != nil {
+			normalized, err := n.normalizeSchema(target, path, withStack(stack, currentRef), preserveCyclicRefs)
+			if err != nil {
 				return nil, false, err
+			}
+			if normalizedMap, ok := normalized.(map[string]any); ok {
+				replaceSchemaMap(target, normalizedMap)
 			}
 		}
 		nextRef, isRef := target["$ref"].(string)
@@ -630,7 +783,11 @@ func normalizeConstKeyword(schema map[string]any, path string) error {
 	}
 	if constType == "integer" {
 		// encoding/json decodes numbers inside []interface{} as float64; keep the exact literal for post-load restoration.
-		schema[exactIntegerConstExtension] = fmt.Sprintf("%d", value)
+		if exact, ok := value.(ExactInteger); ok {
+			schema[exactIntegerConstExtension] = string(exact)
+		} else {
+			schema[exactIntegerConstExtension] = fmt.Sprintf("%d", value)
+		}
 	}
 	schema["enum"] = []any{value}
 	delete(schema, "const")
@@ -646,7 +803,7 @@ func scalarConstType(value any) (string, error) {
 		return "string", nil
 	case bool:
 		return "boolean", nil
-	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, ExactInteger:
 		return "integer", nil
 	case float32, float64:
 		return "number", nil
@@ -739,6 +896,16 @@ func withStack(stack map[string]bool, ref string) map[string]bool {
 	}
 	next[ref] = true
 	return next
+}
+
+func replaceSchemaMap(destination, source map[string]any) {
+	cloned := cloneSchemaMap(source)
+	for key := range destination {
+		delete(destination, key)
+	}
+	for key, value := range cloned {
+		destination[key] = value
+	}
 }
 
 func cloneSchemaMap(source map[string]any) map[string]any {
@@ -963,13 +1130,18 @@ func restoreOpenAPI31ExactConsts(doc *openapi3.T) error {
 }
 
 func parseExactIntegerLiteral(literal string) (any, error) {
-	if strings.HasPrefix(literal, "-") {
-		return strconv.ParseInt(literal, 10, 64)
-	}
 	if value, err := strconv.ParseInt(literal, 10, 64); err == nil {
 		return value, nil
 	}
-	return strconv.ParseUint(literal, 10, 64)
+	if !strings.HasPrefix(literal, "-") {
+		if value, err := strconv.ParseUint(literal, 10, 64); err == nil {
+			return value, nil
+		}
+	}
+	if _, ok := new(big.Int).SetString(literal, 10); !ok {
+		return nil, fmt.Errorf("invalid exact integer const literal %q", literal)
+	}
+	return ExactInteger(literal), nil
 }
 
 func (n *openapi31Normalizer) sanitizeDocumentForLoader() {

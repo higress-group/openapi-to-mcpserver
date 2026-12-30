@@ -1,12 +1,14 @@
 package converter
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/higress-group/openapi-to-mcpserver/pkg/models"
 	"github.com/higress-group/openapi-to-mcpserver/pkg/parser"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func TestOpenAPI31Conversion(t *testing.T) {
@@ -52,6 +54,8 @@ paths:
                     const: 42
                   bigCount:
                     const: 9007199254740993
+                  hugeCount:
+                    const: 18446744073709551617
                   score:
                     type: ["integer", "null"]
                   labels:
@@ -77,6 +81,8 @@ paths:
                   const: 42
                 bigCount:
                   const: 9007199254740993
+                hugeCount:
+                  const: 18446744073709551617
                 ratio:
                   const: 1.5
                 flag:
@@ -169,6 +175,7 @@ components:
 	assert.Equal(t, map[string]any{"type": "string", "enum": []any{"ok"}}, outputProps["state"])
 	assert.Equal(t, map[string]any{"type": "integer", "enum": []any{int64(42)}}, outputProps["count"])
 	assert.Equal(t, map[string]any{"type": "integer", "enum": []any{int64(9007199254740993)}}, outputProps["bigCount"])
+	assert.Equal(t, map[string]any{"type": "integer", "enum": []any{parser.ExactInteger("18446744073709551617")}}, outputProps["hugeCount"])
 	assert.Equal(t, map[string]any{"type": "integer"}, outputProps["score"])
 	assert.Equal(t, map[string]any{
 		"type":  "array",
@@ -185,6 +192,7 @@ components:
 	assert.Equal(t, "integer", postArgs["count"].Type)
 	assert.Equal(t, []any{int64(42)}, postArgs["count"].Enum)
 	assert.Equal(t, []any{int64(9007199254740993)}, postArgs["bigCount"].Enum)
+	assert.Equal(t, []any{parser.ExactInteger("18446744073709551617")}, postArgs["hugeCount"].Enum)
 	assert.Equal(t, "number", postArgs["ratio"].Type)
 	assert.Equal(t, []any{1.5}, postArgs["ratio"].Enum)
 	assert.Equal(t, "boolean", postArgs["flag"].Type)
@@ -371,4 +379,42 @@ paths:
 	value, ok := args["next"].Properties["value"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "string", value["type"])
+}
+
+func TestOpenAPI31OversizedIntegerConstSerialization(t *testing.T) {
+	doc := `openapi: "3.1.0"
+info:
+  title: test
+  version: "1.0"
+paths:
+  /items:
+    post:
+      operationId: createItem
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hugeCount:
+                  const: 18446744073709551617
+      responses:
+        "200":
+          description: ok
+`
+	p := parser.NewParser()
+	require.NoError(t, p.Parse([]byte(doc)))
+	c := NewConverter(p, models.ConvertOptions{ServerName: "openapi-server"})
+	config, err := c.Convert()
+	require.NoError(t, err)
+
+	yamlBytes, err := yaml.Marshal(config)
+	require.NoError(t, err)
+	assert.Contains(t, string(yamlBytes), "18446744073709551617")
+	assert.NotContains(t, string(yamlBytes), `"18446744073709551617"`)
+
+	jsonBytes, err := json.Marshal(config)
+	require.NoError(t, err)
+	assert.Contains(t, string(jsonBytes), "18446744073709551617")
+	assert.NotContains(t, string(jsonBytes), `"18446744073709551617"`)
 }
